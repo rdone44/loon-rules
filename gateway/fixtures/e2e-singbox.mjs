@@ -20,22 +20,22 @@ const TEMPLATE = {
   log: { level: "info", timestamp: true },
   dns: {
     servers: [
-      { tag: "dns-remote", type: "https", server: "doh.pub", detour: "🚀 节点选择" },
+      { tag: "dns-remote", type: "https", server: "doh.pub", detour: "节点选择" },
       { tag: "dns-direct", type: "local" },
     ],
     final: "dns-remote",
   },
   inbounds: [{ type: "tun", tag: "tun-in", address: ["172.19.0.1/30"], auto_route: true }],
   outbounds: [
-    { type: "selector", tag: "🚀 节点选择", outbounds: ["♻️ 自动选择", "direct"] },
-    { type: "urltest", tag: "♻️ 自动选择", outbounds: [], url: "https://www.gstatic.com/generate_204" },
-    { type: "selector", tag: "🤖 AI 服务", outbounds: ["♻️ 自动选择", "direct"] },
+    { type: "selector", tag: "节点选择", outbounds: ["自动选择", "direct"] },
+    { type: "urltest", tag: "自动选择", outbounds: [], url: "https://www.gstatic.com/generate_204" },
+    { type: "selector", tag: "🤖 AI 服务", outbounds: ["自动选择", "direct"] },
     { type: "direct", tag: "direct" },
   ],
   route: {
     auto_detect_interface: true,
     default_domain_resolver: "dns-direct",
-    final: "🚀 节点选择",
+    final: "节点选择",
     rules: [
       { inbound: "tun-in", action: "sniff" },
       { domain_suffix: [".openai.com"], outbound: "🤖 AI 服务" },

@@ -624,7 +624,7 @@ async function handleSub(request, env, targetOverride) {
 
   if (nodes?.proxies?.length) {
     applyInlineNodes(config, nodes.proxies);
-    applyRegionGroups(config, nodes.proxies);
+    applyRegionGroups(config, env, nodes.proxies);
   } else {
     const providerUrl = `${publicBase(request, env)}/provider?token=${encodeURIComponent(token)}`;
     applyProvider(config, providerUrl, env);
@@ -682,7 +682,7 @@ async function handleSingbox(request, env) {
   const templateUrl = settings?.singbox || env.CONFIG_SINGBOX_URL || DEFAULT_SINGBOX_CONFIG_URL;
   const template = await fetchSingboxTemplate(templateUrl, env);
 
-  const { config, nodeCount } = buildSingboxConfig(template, nodes.proxies);
+  const { config, nodeCount } = buildSingboxConfig(template, nodes.proxies, { mainGroup: mainGroupName(env) });
 
   return configResponse(await resolveProfileName(env, settings), env, JSON.stringify(config, null, 2), "application/json; charset=utf-8", {
     "x-config-source": templateUrl,
@@ -1179,25 +1179,54 @@ function buildRegionGroups(nodes) {
 }
 
 /**
- * 按节点地区生成国家组，插到策略组之后，并挂进 🚀 节点选择。
+ * 主组不能引用自身：发现就剔除并告警，避免产出客户端拒绝加载的配置。
  */
-function applyRegionGroups(config, nodes) {
+function dropSelfReference(group, template) {
+  const list = group.proxies;
+  if (!Array.isArray(list) || !list.includes(group.name)) return;
+  group.proxies = list.filter((name) => name !== group.name);
+  console.error(JSON.stringify({ level: "warn", message: `主策略组引用了自身，已剔除：${group.name}`, template }));
+}
+
+/**
+ * 按节点地区生成国家组，插到「自动选择」之后，并挂进主策略组。
+ * - 模板里已有同名组：跳过派生、保留模板那份（并把它挂进主组），不重复追加
+ * - 主组缺失或类型不对：抛 502
+ * - 主组引用自身：剔除并告警
+ */
+function applyRegionGroups(config, env, nodes) {
   if (!Array.isArray(nodes) || nodes.length === 0) return;
-  const regionGroups = buildRegionGroups(nodes);
-  if (regionGroups.length === 0) return;
+  const wanted = buildRegionGroups(nodes);
+  if (wanted.length === 0) return;
 
   const groups = Array.isArray(config["proxy-groups"]) ? config["proxy-groups"] : [];
-  const anchor = groups.findIndex((g) => g && g.name === "🔮 负载均衡");
-  const insertAt = anchor >= 0 ? anchor + 1 : groups.length;
-  groups.splice(insertAt, 0, ...regionGroups);
+  const main = resolveMainGroup(config, env);
+  const existing = new Set(groups.map((g) => (g && typeof g.name === "string" ? g.name : "")));
 
-  const main = groups.find((g) => g && g.name === "🚀 节点选择");
-  if (main && Array.isArray(main.proxies)) {
-    const names = regionGroups.map((g) => g.name);
-    const directIndex = main.proxies.indexOf("DIRECT");
-    if (directIndex >= 0) main.proxies.splice(directIndex, 0, ...names);
-    else main.proxies.unshift(...names);
+  const toInject = wanted.filter((group) => {
+    if (!existing.has(group.name)) return true;
+    console.error(
+      JSON.stringify({ level: "warn", message: `模板已有同名策略组，跳过派生地区组：${group.name}`, template: "clash" }),
+    );
+    return false;
+  });
+
+  if (toInject.length > 0) {
+    const mainIndex = groups.indexOf(main);
+    const autoIndex = groups.findIndex((g) => g && g.name === "自动选择");
+    const insertAt = autoIndex >= 0 ? autoIndex + 1 : mainIndex + 1;
+    groups.splice(insertAt, 0, ...toInject);
   }
+
+  // 模板里已存在的同名地区组也要挂进主组，否则那个地区在主组里选不到
+  const attachNames = wanted.map((group) => group.name).filter((name) => !main.proxies.includes(name));
+  if (attachNames.length > 0) {
+    const directIndex = main.proxies.indexOf("DIRECT");
+    if (directIndex >= 0) main.proxies.splice(directIndex, 0, ...attachNames);
+    else main.proxies.unshift(...attachNames);
+  }
+
+  dropSelfReference(main, "clash");
 }
 
 async function handleRule(request, env, ctx, file) {

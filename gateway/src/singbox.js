@@ -409,9 +409,10 @@ export function buildRegionGroups(nodes) {
  * - urltest 的 outbounds 用节点填满，业务 selector 保持模板原样。
  * - 地区组插在 自动选择 之后并挂进 节点选择。
  */
-export function buildConfig(template, nodes) {
+export function buildConfig(template, nodes, options = {}) {
   const config = JSON.parse(JSON.stringify(template));
   const { outbounds: nodeOutbounds } = convertNodes(nodes);
+  const mainName = String(options.mainGroup || "").trim() || DEFAULT_MAIN_GROUP;
 
   delete config.inbounds;
 
@@ -434,13 +435,53 @@ export function buildConfig(template, nodes) {
     gemini.outbounds = usNodes.map((node) => node.tag);
   }
 
-  const regionGroups = buildRegionGroups(nodeOutbounds);
-  const mainSelector = templateOutbounds.find((item) => item.type === "selector" && Array.isArray(item.outbounds));
-  if (mainSelector && regionGroups.length > 0) {
-    for (const group of regionGroups) {
+  const wantedRegions = buildRegionGroups(nodeOutbounds);
+  // 主策略组按名字找，不能取「第一个 selector」：模板里第一个 selector 是「规则下载」，
+  // 地区组会被挂到规则下载组上，业务组里就再也选不到地区。
+  const mainSelector = templateOutbounds.find((item) => item.tag === mainName);
+  if (!mainSelector) {
+    throw new TemplateError(
+      `sing-box 模板缺少名为「${mainName}」的出站（自定义模板请设置 MAIN_GROUP）`,
+    );
+  }
+  if (mainSelector.type !== "selector") {
+    throw new TemplateError(
+      `sing-box 模板的「${mainName}」类型是 url-test/其他（${mainSelector.type || "未知"}），地区组只能挂到 selector`,
+    );
+  }
+
+  // 模板里已有同名 outbound：跳过派生、保留模板那份，绝不重复追加
+  const existingTags = new Set(templateOutbounds.map((item) => (item && typeof item.tag === "string" ? item.tag : "")));
+  const regionGroups = wantedRegions.filter((group) => {
+    if (!existingTags.has(group.tag)) return true;
+    console.warn(
+      JSON.stringify({ level: "warn", message: `sing-box 模板已有同名 outbound，跳过派生地区组：${group.tag}`, template: "singbox" }),
+    );
+    return false;
+  });
+
+  // 模板里已存在的同名地区出站也要挂进主 selector（否则那个地区在主组里选不到），
+  // 已在主组里的不重复追加；挂完再剔除自引用。
+  if (wantedRegions.length > 0) {
+    if (!Array.isArray(mainSelector.outbounds)) {
+      throw new TemplateError(`sing-box 模板的「${mainName}」没有 outbounds 列表，地区组无处挂载`);
+    }
+    for (const group of wantedRegions) {
+      if (mainSelector.outbounds.includes(group.tag)) continue;
       const directAt = mainSelector.outbounds.indexOf("direct");
       if (directAt >= 0) mainSelector.outbounds.splice(directAt, 0, group.tag);
       else mainSelector.outbounds.push(group.tag);
+    }
+  }
+
+  // 主 selector 不能引用自身（MAIN_GROUP 指向某个同名地区组时会出现）：剔除并告警
+  if (Array.isArray(mainSelector.outbounds)) {
+    const selfAt = mainSelector.outbounds.indexOf(mainSelector.tag);
+    if (selfAt >= 0) {
+      mainSelector.outbounds.splice(selfAt, 1);
+      console.warn(
+        JSON.stringify({ level: "warn", message: `主 selector 引用了自身，已剔除：${mainSelector.tag}`, template: "singbox" }),
+      );
     }
   }
 
