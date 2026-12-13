@@ -1,34 +1,14 @@
-import { parse } from "yaml";
+import { readFileSync } from "node:fs";
+import { parse, stringify } from "yaml";
 import worker from "./src/index.js";
 
 const b64 = (text) => Buffer.from(text, "utf8").toString("base64");
 
-const makeConfig = (extraGroup) => `mixed-port: 7890
-proxies: []
-proxy-groups:
-  - name: 🚀 节点选择
-    type: select
-    use: [remote]
-    proxies: [DIRECT]
-${extraGroup ? `  - name: ${extraGroup}\n    type: select\n    use: [remote]\n    proxies: [DIRECT]\n` : ""}rules:
-  - MATCH,🚀 节点选择
-rule-providers:
-  ai:
-    type: http
-    behavior: domain
-    format: mrs
-    url: https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/openai.mrs
-    path: ./ruleset/ai.mrs
-    interval: 86400
-proxy-providers:
-  remote:
-    type: http
-    url: https://old.example.com/provider/YOUR-PROFILE-ID
-    interval: 3600
-    path: ./providers/remote.yaml
-`;
+// 夹具直接用仓库里的真实模板。以前这里自己手搓了一份带「🚀 节点选择」的最小模板，
+// 模板改名后测试照样绿，线上地区组却全成了没人引用的死配置。
+const CLASH_TEMPLATE = parse(readFileSync(new URL("../clash/clash-remote.yaml", import.meta.url), "utf8"));
 
-let currentConfig = makeConfig("");
+let currentConfig = stringify(CLASH_TEMPLATE);
 
 const SINGBOX_TEMPLATE = {
   log: { level: "info", timestamp: true },
@@ -127,19 +107,41 @@ console.log("save settings:", response.status, await response.text());
 response = await worker.fetch(new Request(`${base}/api/settings`, { headers }), env, ctx);
 console.log("get settings:", response.status, await response.text());
 
+// 断言容器放在最前面，Clash 和 sing-box 两段共用
+const assetProblems = [];
+const check = (condition, label) => { if (!condition) assetProblems.push(label); };
+
 response = await worker.fetch(new Request(`${base}/sub?token=test-token`), env, ctx);
 let config = parse(await response.text());
+const groups = config["proxy-groups"] || [];
+const mainGroup = groups.find((g) => g.name === "节点选择");
+const clashRegion = groups.filter((g) => /^🇭🇰|^🇯🇵/.test(g.name));
 console.log(
   "sub:",
   response.status,
   "| proxies:",
   config.proxies?.length,
-  "| groups with use:",
-  (config["proxy-groups"] || []).filter((g) => g.use).length,
-  "| provider block:",
-  Boolean(config["proxy-providers"]),
-  "| rules remote:",
-  config["rule-providers"].ai.url.startsWith("https://"),
+  "| groups:",
+  groups.length,
+  "| 地区组:",
+  clashRegion.map((g) => g.name).join(" "),
+  "| 节点选择:",
+  JSON.stringify(mainGroup?.proxies),
+  "| personal 下载出口:",
+  config["rule-providers"]["personal-direct"]?.proxy,
+  "| rules[0]:",
+  config.rules?.[0],
+);
+check(response.status === 200, `sub 返回 ${response.status}`);
+check(config.proxies?.length === 4, `sub 节点数不是 4：${config.proxies?.length}`);
+check(!config["proxy-providers"], "sub 应内联节点并移除 proxy-providers");
+check(groups.every((g) => !g.use), "sub 仍残留 use: [remote] 的组");
+check(groups.some((g) => g.name === "Meta"), "sub 丢了真实模板里的 Meta 组（夹具没走真实模板）");
+check(clashRegion.length === 2, `sub 没有按节点名生成地区组：${clashRegion.length}`);
+check(config["rule-providers"]["personal-direct"]?.proxy === "节点选择", "personal 规则表下载出口不是节点选择");
+check(
+  String(config.rules?.[0] || "").startsWith("RULE-SET,personal-direct,"),
+  "personal 规则没有置顶",
 );
 
 response = await worker.fetch(new Request(`${base}/provider?token=test-token`), env, ctx);
@@ -167,8 +169,6 @@ console.log(
   (sbConfig.route.rules || []).filter((r) => r.inbound).length,
 );
 
-const assetProblems = [];
-const check = (condition, label) => { if (!condition) assetProblems.push(label); };
 check(response.status === 200, "singbox 状态码非 200");
 check(response.headers.get("content-type").includes("json"), "singbox content-type 不是 json");
 check(sbConfig.inbounds === undefined, "singbox 配置没有去掉 inbounds");
@@ -210,10 +210,61 @@ check(response.status === 401, `singbox 无 token 返回 ${response.status}，�
 response = await worker.fetch(new Request(`${base}/singbox?format=nodes`), env, ctx);
 check(response.status === 401, `singbox 节点订阅无 token 返回 ${response.status}，应为 401`);
 
-currentConfig = makeConfig("🆕 新分组");
+// 热更新：在真实模板上追加一个组，验证 /sub 每次都回源、不吃旧缓存
+const hotDoc = structuredClone(CLASH_TEMPLATE);
+hotDoc["proxy-groups"].push({ name: "🆕 新分组", type: "select", proxies: ["DIRECT"] });
+currentConfig = stringify(hotDoc);
 response = await worker.fetch(new Request(`${base}/sub?token=test-token`), env, ctx);
 config = parse(await response.text());
 console.log("hot update:", response.status, "| new group:", config["proxy-groups"].some((g) => g.name === "🆕 新分组"));
+check(config["proxy-groups"].some((g) => g.name === "🆕 新分组"), "sub 没有热更新到新模板");
+
+/* ---- 主组校验：名字对但类型不对必须 502；自定义模板可用 MAIN_GROUP 覆盖 ---- */
+const subOnce = async () => {
+  const res = await worker.fetch(new Request(`${base}/sub?token=test-token`), env, ctx);
+  return { status: res.status, body: await res.text() };
+};
+const withClash = (mutate) => {
+  const doc = structuredClone(CLASH_TEMPLATE);
+  mutate(doc);
+  return stringify(doc);
+};
+
+// (1) 同名组是 url-test → 502（不能把地区组挂进测速组）
+currentConfig = withClash((doc) => {
+  doc["proxy-groups"].find((g) => g.name === "节点选择").type = "url-test";
+});
+let mainRes = await subOnce();
+console.log("clash 同名 urltest 组:", mainRes.status, "|", mainRes.body.trim().slice(0, 70));
+check(mainRes.status === 502, `同名 urltest 组应 502，实得 ${mainRes.status}`);
+check(mainRes.body.includes("url-test") || mainRes.body.includes("类型"), "502 文案没说明类型原因");
+
+// (2) 没有主组、未设 MAIN_GROUP → 502
+currentConfig = withClash((doc) => {
+  doc["proxy-groups"] = doc["proxy-groups"].filter((g) => g.name !== "节点选择");
+});
+mainRes = await subOnce();
+console.log("clash 缺主组:", mainRes.status, "|", mainRes.body.trim().slice(0, 60));
+check(mainRes.status === 502, `缺主组应 502，实得 ${mainRes.status}`);
+
+// (3) 没有主组、MAIN_GROUP 指向存在的 select 组 → 200，地区组挂进该组
+env.MAIN_GROUP = "个人";
+mainRes = await subOnce();
+const customCfg = parse(mainRes.body);
+const customMain = (customCfg["proxy-groups"] || []).find((g) => g.name === "个人");
+const customRegion = (customCfg["proxy-groups"] || []).filter((g) => /^🇭🇰|^🇯🇵/.test(g.name));
+console.log(
+  "clash MAIN_GROUP=个人:",
+  mainRes.status,
+  "| 地区组:",
+  customRegion.map((g) => g.name).join(" "),
+  "| 个人:",
+  JSON.stringify(customMain?.proxies),
+);
+check(mainRes.status === 200, `MAIN_GROUP 覆盖后应 200，实得 ${mainRes.status}`);
+delete env.MAIN_GROUP;
+
+currentConfig = stringify(CLASH_TEMPLATE);
 
 response = await worker.fetch(
   new Request(`${base}/api/settings`, {

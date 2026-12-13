@@ -1,6 +1,11 @@
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { parseSubscription } from "./parser.js";
-import { buildConfig as buildSingboxConfig, convertNodes as convertSingboxNodes } from "./singbox.js";
+import {
+  buildConfig as buildSingboxConfig,
+  convertNodes as convertSingboxNodes,
+  mainGroupName,
+  TemplateError,
+} from "./singbox.js";
 import qrcode from "qrcode-generator";
 
 const VERSION = "1.1.0";
@@ -195,8 +200,10 @@ export default {
     try {
       return await withCors(request, env, await route(request, env, ctx, url));
     } catch (error) {
-      const status = error instanceof HttpError ? error.status : 500;
-      const message = error instanceof HttpError ? error.message : maskError(error) || "服务器错误";
+      const isTemplate = error instanceof TemplateError;
+      const status = error instanceof HttpError ? error.status : isTemplate ? 502 : 500;
+      const message =
+        error instanceof HttpError || isTemplate ? error.message : maskError(error) || "服务器错误";
       if (status >= 500) {
         console.error(JSON.stringify({ level: "error", path: url.pathname, status, message }));
       }
@@ -431,7 +438,7 @@ async function handleProfileSub(request, env, id) {
   if (!profile) throw new HttpError(404, "订阅不存在或已删除");
 
   const { config } = await fetchConfig(profile.config || env.CONFIG_URL, env);
-  rewriteRuleProviders(config, publicBase(request, env));
+  rewriteRuleProviders(config, env, publicBase(request, env));
   await applyPersonalRules(config, env, publicBase(request, env));
   applyProvider(config, `${publicBase(request, env)}/provider/${id}`, env);
 
@@ -597,7 +604,7 @@ async function handleSub(request, env, targetOverride) {
     env,
   );
 
-  rewriteRuleProviders(config, publicBase(request, env));
+  rewriteRuleProviders(config, env, publicBase(request, env));
   await applyPersonalRules(config, env, publicBase(request, env), { asRules: target === "stash" });
 
   if (target === "stash") {
@@ -999,19 +1006,41 @@ async function readLastSingboxConfig(env) {
 }
 
 /**
- * 把 jsdelivr 的 mrs 规则地址换成 Worker 自己的 /rules/，避开核心直连失败。
+ * 找主策略组：名字取 env.MAIN_GROUP 或默认「节点选择」。
+ * 名字对但类型不对（例如 urltest）、或没有 proxies 列表时抛 502 —— 静默跳过只会产出坏配置。
  */
-function ruleFetchProxy(config) {
+function resolveMainGroup(config, env) {
+  const name = mainGroupName(env);
   const groups = Array.isArray(config["proxy-groups"]) ? config["proxy-groups"] : [];
-  const main = groups.find((g) => g && g.name === "🚀 节点选择") || groups.find((g) => g && g.type === "select");
-  return main ? main.name : "DIRECT";
+  const main = groups.find((g) => g && g.name === name);
+  if (!main) {
+    throw new HttpError(502, `模板缺少名为「${name}」的策略组（自定义模板请设置 MAIN_GROUP）`);
+  }
+  if (main.type !== "select") {
+    throw new HttpError(
+      502,
+      `模板的「${name}」类型是「${main.type || "未知"}」，网关只能把规则与地区组挂到 select 组（自定义模板请设置 MAIN_GROUP 指向 select 组）`,
+    );
+  }
+  if (!Array.isArray(main.proxies)) {
+    throw new HttpError(502, `模板的「${name}」没有 proxies 列表`);
+  }
+  return main;
 }
 
-function rewriteRuleProviders(config, base) {
+/**
+ * 把 jsdelivr 的 mrs 规则地址换成 Worker 自己的 /rules/，避开核心直连失败。
+ * 规则表下载出口取主策略组。
+ */
+function ruleFetchProxy(config, env) {
+  return resolveMainGroup(config, env).name;
+}
+
+function rewriteRuleProviders(config, env, base) {
   const providers = config["rule-providers"];
   if (!providers || typeof providers !== "object") return;
 
-  const proxyName = ruleFetchProxy(config);
+  const proxyName = ruleFetchProxy(config, env);
   const prefix = "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/";
   for (const provider of Object.values(providers)) {
     if (!provider || typeof provider.url !== "string") continue;
@@ -1029,7 +1058,7 @@ function rewriteRuleProviders(config, base) {
  */
 async function applyPersonalRules(config, env, base, options = {}) {
   const groups = Array.isArray(config["proxy-groups"]) ? config["proxy-groups"] : [];
-  const proxyName = ruleFetchProxy(config);
+  const proxyName = ruleFetchProxy(config, env);
   const providers = config["rule-providers"] || (config["rule-providers"] = {});
   const rules = Array.isArray(config.rules) ? config.rules : [];
 

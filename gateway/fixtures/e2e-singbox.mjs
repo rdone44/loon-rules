@@ -47,12 +47,12 @@ const TEMPLATE = {
 const CLASH_TEMPLATE = `mixed-port: 7890
 proxies: []
 proxy-groups:
-  - name: 🚀 节点选择
+  - name: 节点选择
     type: select
     use: [remote]
     proxies: [DIRECT]
 rules:
-  - MATCH,🚀 节点选择
+  - MATCH,节点选择
 rule-providers: {}
 proxy-providers:
   remote:

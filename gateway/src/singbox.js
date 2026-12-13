@@ -1,3 +1,23 @@
+/** 主策略组默认名：承载全部业务组出口、地区组挂载点。 */
+export const DEFAULT_MAIN_GROUP = "节点选择";
+
+/**
+ * 主策略组名的唯一来源：env.MAIN_GROUP 覆盖默认值。
+ * index.js 也调用这里，不要在两处各写一份名字。
+ */
+export function mainGroupName(env) {
+  const name = String(env?.MAIN_GROUP || "").trim();
+  return name || DEFAULT_MAIN_GROUP;
+}
+
+/** 模板与网关不兼容（缺组、组类型不对）。index.js 会把它翻成 502。 */
+export class TemplateError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "TemplateError";
+  }
+}
+
 /**
  * Clash 节点（parser.js 的输出）→ sing-box outbound。
  *
