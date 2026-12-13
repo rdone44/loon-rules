@@ -186,6 +186,7 @@ function toV2rayNRouting(tables) {
         "domain:aisandbox-pa.googleapis.com",
         "domain:veo.googleapis.com",
         "domain:muse.ai",
+        "domain:hatch.metaaivm.com",
         "domain:agentrouter.org",
         "domain:api.apinex.bond",
         ...toXrayDomains(tables.get("ai"), new Set(["anyrouter.top"])),
