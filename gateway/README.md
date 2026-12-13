@@ -57,10 +57,12 @@ npm run deploy
 | 项目 | 值 |
 |---|---|
 | 地址 | `https://sub.opcf.us.ci` |
-| Cloudflare 账号 | Rdone4425（账号 ID `3a5fd31272d4bcea5eb40aaf4f06621d`） |
+| Cloudflare 账号 | `<CF_ACCOUNT_NAME>`（账号 ID `<CF_ACCOUNT_ID>`） |
 | Worker | `clash-gateway` |
-| KV | `clash-gateway-PROFILES`（`0c3851a9658c4a07b55562c7abd06f28`） |
-| 自定义域 | `sub.opcf.us.ci`（zone `opcf.us.ci`） |
+| KV | `clash-gateway-PROFILES`（`<KV_NAMESPACE_ID>`） |
+| 自定义域 | `sub.opcf.us.ci`（zone `<ZONE_NAME>`） |
+
+ID 一律不写进仓库：本地 `wrangler whoami` / dashboard 查，或从 `wrangler.jsonc` 的 `kv_namespaces` 读 KV id。
 
 **不要用 `*.workers.dev` 域名。** 同一份代码部署到 `clash-gateway.4425.workers.dev` 后
 所有请求返回 `error code: 1101`；同账号下 2026-06 就在的老 Worker 也一样，
@@ -73,7 +75,7 @@ npm run deploy
 ```bash
 curl -X PUT "https://api.cloudflare.com/client/v4/accounts/$ACC/workers/domains" \
   -H "Authorization: Bearer $CF_TOKEN" -H "Content-Type: application/json" \
-  -d '{"environment":"production","hostname":"sub.opcf.us.ci","service":"clash-gateway","zone_id":"7c6d1d619c5e57b6f97190b174c4d1e9"}'
+  -d '{"environment":"production","hostname":"sub.opcf.us.ci","service":"clash-gateway","zone_id":"<ZONE_ID>"}'
 ```
 
 `PUBLIC_BASE` 必须改成这个自定义域，否则 `/sub` 回写的 provider URL 会指向 workers.dev。
@@ -97,6 +99,7 @@ npx wrangler secret put SUBSCRIPTION_URL
 | `CONFIG_URL` | GitHub 上的 `clash-remote.yaml` | Clash 配置模板地址 |
 | `CONFIG_SINGBOX_URL` | GitHub 上的 `sing-box/config.json` | sing-box 模板地址 |
 | `CACHE_TTL` | `300` | 模板缓存秒数（两种模板共用） |
+| `MAIN_GROUP` | `节点选择` | 承载全部业务组出口的主策略组名；自定义模板改了这个组名时必须同步设置，否则 `/sub`、`/singbox` 返回 502 |
 | `NODE_TTL` | `1800` | 节点缓存秒数 |
 | `PROVIDER_INTERVAL` | `1800` | Clash 拉节点的间隔 |
 | `SUBSCRIPTION_UA` | `v2rayN/6.42` | 拉订阅时的 UA |
@@ -141,6 +144,11 @@ npx wrangler secret put SUBSCRIPTION_URL
 - 改了 GitHub 模板后，下一次 `/sub` 请求就会使用新内容。
 - 解析器支持 vmess / vless / trojan / ss / ssr / hysteria2 / tuic / socks5 / http；订阅可以是 Base64、明文链接或 Clash YAML。
 - 解析器吐的是 Clash 节点结构，sing-box 侧再逐字段映射（见上文「sing-box 支持」）。
+
+## 安全
+
+- MITM：原配置里的 CA 已废弃（废弃日期 `<YYYY-MM-DD>` 待补，见仓库根 `README.md`），不要复用；需要 MITM 时用客户端重新生成并信任的证书。
+- 轮换 `ACCESS_TOKEN` / `SETTINGS_SECRET` 会让 KV 里的旧密文解不开（代码会当成数据不存在并删掉），轮换后要回首页重新保存一次订阅地址。
 
 ## 测试
 
