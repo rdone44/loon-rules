@@ -37,11 +37,33 @@ jobs:
             "$CLI" rule-set compile --output /dev/null "$file"
           done
 
+      - name: Validate v2rayN routing rules
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const rules = JSON.parse(fs.readFileSync("v2rayn/routing.json", "utf8"));
+            if (!Array.isArray(rules) || rules.length === 0) throw new Error("v2rayn/routing.json must be a non-empty array");
+            const privateRe = /(?:^|\.)rdone[^.]*\.|\.hidns\.co|^hermes\./i;
+            for (const [i, r] of rules.entries()) {
+              if (!r.remarks || !r.outboundTag || r.enabled !== true) {
+                throw new Error(`Rule #${i} missing required fields`);
+              }
+              if (Array.isArray(r.domain) && r.domain.length > 0 && Array.isArray(r.ip) && r.ip.length > 0) {
+                throw new Error(`Rule #${i} (${r.remarks}) must not mix domain and ip`);
+              }
+              for (const d of r.domain ?? []) {
+                const raw = d.replace(/^(?:domain|full|keyword|regexp):/i, "");
+                if (privateRe.test(raw)) throw new Error(`Rule #${i} contains private domain: ${d}`);
+              }
+            }
+            console.log(`v2rayn/routing.json OK (${rules.length} rules)`);
+          '
+
       - name: Commit generated tables
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add rules/generated
+          git add rules/generated v2rayn/routing.json
           if git diff --cached --quiet; then
             echo "生成结果无变化"
           else
