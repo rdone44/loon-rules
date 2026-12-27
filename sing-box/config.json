@@ -689,6 +689,10 @@
         "outbound": "GitHub"
       },
       {
+        "rule_set": "AntiAD",
+        "outbound": "全球拦截"
+      },
+      {
         "rule_set": "Google",
         "outbound": "Google"
       },
@@ -719,10 +723,6 @@
       {
         "rule_set": "Oracle",
         "outbound": "节点选择"
-      },
-      {
-        "rule_set": "AntiAD",
-        "outbound": "全球拦截"
       },
       {
         "rule_set": "China",
