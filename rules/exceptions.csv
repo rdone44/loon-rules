@@ -50,3 +50,10 @@ DOMAIN-SUFFIX,jetpac.app,节点选择
 
 # Wabi：wabi.ai = "Wabi — The AI assistant you use together"。wabi.app 无标题、wabi.io 返回 402，不收录。
 DOMAIN-SUFFIX,wabi.ai,AI
+
+# Hermes（Nous Research 的 Hermes Agent）：官网 / Nous Portal / OpenRouter / Skills 市场。
+# 上游 AI 表未收录，单独成组（默认美国出口），对应 Loon.conf / Shadowrocket.conf 的 Hermes 组。
+DOMAIN-SUFFIX,hermesagent.com,Hermes
+DOMAIN-SUFFIX,nousresearch.com,Hermes
+DOMAIN-SUFFIX,openrouter.ai,Hermes
+DOMAIN-SUFFIX,agentskills.io,Hermes

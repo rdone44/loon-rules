@@ -1,0 +1,13 @@
+{
+  "version": 3,
+  "rules": [
+    {
+      "domain_suffix": [
+        "hermesagent.com",
+        "nousresearch.com",
+        "openrouter.ai",
+        "agentskills.io"
+      ]
+    }
+  ]
+}

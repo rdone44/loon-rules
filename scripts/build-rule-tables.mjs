@@ -28,7 +28,7 @@ const CN_PUBLIC_DNS_IPS = [
 
 const ALLOWED = new Set(["DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD"]);
 // 策略组名用于文件名，只保留 ASCII 安全字符
-const SLUGS = { AppleID: "appleid", MissAV: "missav", AI: "ai", 全球拦截: "adblock", 节点选择: "node-select", 加密货币: "crypto" };
+const SLUGS = { AppleID: "appleid", MissAV: "missav", AI: "ai", 全球拦截: "adblock", 节点选择: "node-select", 加密货币: "crypto", Hermes: "hermes" };
 
 // policyColumn=false 的源表不带策略列，输出固定 slug
 const SOURCES = [
