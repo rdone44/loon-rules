@@ -739,6 +739,12 @@
       },
       {
         "domain_suffix": [
+          "alma.now"
+        ],
+        "outbound": "direct"
+      },
+      {
+        "domain_suffix": [
           "cdn.jsdelivr.net"
         ],
         "outbound": "节点选择"

@@ -276,6 +276,8 @@ rules:
   - RULE-SET,yf-ChinaIPs,DIRECT
   # 策略组图标的图床：直连会被 TLS reset，固定走代理
   - DOMAIN-SUFFIX,cdn.jsdelivr.net,节点选择
+  # 本地直连：alma.now 不走代理
+  - DOMAIN-SUFFIX,alma.now,DIRECT
   - MATCH,漏网之鱼
 
 rule-providers:
